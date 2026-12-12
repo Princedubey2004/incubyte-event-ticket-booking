@@ -340,4 +340,29 @@ describe('Phase 7C — Admin Dashboard', () => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeInTheDocument();
     });
   });
+
+  it('displays 403 Forbidden error cleanly on admin mutation', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sampleEvents), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'Insufficient permissions' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    const user = userEvent.setup();
+    renderApp(['/admin']);
+
+    await screen.findByText('TypeScript Summit');
+    await user.click(screen.getAllByRole('button', { name: /^delete$/i })[0]);
+    await user.click(screen.getByRole('button', { name: /confirm delete/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Insufficient permissions');
+  });
 });

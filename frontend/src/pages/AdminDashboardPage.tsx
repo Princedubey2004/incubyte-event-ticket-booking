@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import {
   addEventSeats,
@@ -61,17 +61,25 @@ export function AdminDashboardPage() {
   const [additionalSeatsInput, setAdditionalSeatsInput] = useState('10');
   const [addSeatsError, setAddSeatsError] = useState<string | null>(null);
   const [addingSeats, setAddingSeats] = useState(false);
+  const requestIdRef = useRef(0);
 
   const loadEvents = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await fetchUpcomingEvents(token, logout);
-      setEvents(data);
+      if (reqId === requestIdRef.current) {
+        setEvents(data);
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load events.');
+      if (reqId === requestIdRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load events.');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [token, logout]);
 
