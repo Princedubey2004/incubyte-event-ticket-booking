@@ -213,3 +213,13 @@ export function validateSearchEventsQuery(query: Record<string, unknown>): Searc
     maxPrice,
   };
 }
+
+export interface AddSeatsInput {
+  additionalSeats: number;
+}
+
+export function validateAddSeatsInput(body: unknown): AddSeatsInput {
+  const data = assertPlainObject(body);
+  const additionalSeats = asPositiveInt(data.additionalSeats, 'additionalSeats');
+  return { additionalSeats };
+}

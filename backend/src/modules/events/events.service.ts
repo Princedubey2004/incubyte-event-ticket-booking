@@ -189,3 +189,34 @@ export async function deleteEvent(id: string): Promise<void> {
     });
   });
 }
+
+export async function addSeatsToEvent(
+  id: string,
+  additionalSeats: number
+): Promise<EventResponse> {
+  const updated = await prisma.$transaction(
+    async (tx) => {
+      const lockedRows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id
+        FROM events
+        WHERE id = ${id}::uuid
+        FOR UPDATE
+      `;
+
+      if (lockedRows.length === 0) {
+        throw new AppError(404, 'Event not found');
+      }
+
+      return tx.event.update({
+        where: { id },
+        data: {
+          totalSeats: { increment: additionalSeats },
+          availableSeats: { increment: additionalSeats },
+        },
+      });
+    },
+    { maxWait: 5000, timeout: 10000 }
+  );
+
+  return toEventResponse(updated);
+}

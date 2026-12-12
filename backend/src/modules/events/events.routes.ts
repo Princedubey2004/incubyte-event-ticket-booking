@@ -4,6 +4,7 @@ import { authenticate, authorize } from '../../middleware/authMiddleware';
 import { bookEvent } from '../bookings/bookings.service';
 import { validateBookEventInput, validateUuid } from '../bookings/bookings.validation';
 import {
+  addSeatsToEvent,
   createEvent,
   deleteEvent,
   listUpcomingEvents,
@@ -11,6 +12,7 @@ import {
   updateEvent,
 } from './events.service';
 import {
+  validateAddSeatsInput,
   validateCreateEventInput,
   validateEventId,
   validateSearchEventsQuery,
@@ -101,6 +103,22 @@ eventsRouter.post(
       const { ticketCount } = validateBookEventInput(req.body);
       const booking = await bookEvent(req.user!.userId, eventId, ticketCount);
       res.status(201).json(booking);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+eventsRouter.post(
+  '/:id/add-seats',
+  authenticate,
+  authorize(Role.ADMIN),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const eventId = validateEventId(req.params.id);
+      const { additionalSeats } = validateAddSeatsInput(req.body);
+      const updated = await addSeatsToEvent(eventId, additionalSeats);
+      res.status(200).json(updated);
     } catch (err) {
       next(err);
     }

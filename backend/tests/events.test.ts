@@ -670,4 +670,192 @@ describe('Events API (/api/events)', () => {
       expect(res.body).toEqual({ error: 'Operation violates referential integrity' });
     });
   });
+
+  describe('POST /api/events/:id/add-seats', () => {
+    it('allows ADMIN to add seats atomically while preserving booked seats and booking records', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ADD-001',
+          name: 'Expandable Event',
+          venue: 'Grand Hall',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 50,
+          totalSeats: 100,
+          availableSeats: 40, // 60 booked
+        },
+      });
+
+      const booking = await prisma.booking.create({
+        data: {
+          userId,
+          eventId: event.id,
+          ticketCount: 60,
+          unitPriceAtBooking: 50,
+          totalPrice: 3000,
+          status: 'CONFIRMED',
+        },
+      });
+
+      const res = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ additionalSeats: 20 });
+
+      expect(res.status).toBe(200);
+      expect(res.body.totalSeats).toBe(120);
+      expect(res.body.availableSeats).toBe(60);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.totalSeats).toBe(120);
+      expect(dbEvent?.availableSeats).toBe(60);
+
+      const dbBooking = await prisma.booking.findUnique({ where: { id: booking.id } });
+      expect(dbBooking?.ticketCount).toBe(60);
+      expect(Number(dbBooking?.totalPrice)).toBe(3000);
+    });
+
+    it('rejects unauthenticated (401) and USER (403) requests', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ADD-AUTH',
+          name: 'Auth Event',
+          venue: 'Hall',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 30,
+          totalSeats: 50,
+          availableSeats: 50,
+        },
+      });
+
+      const unauthRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .send({ additionalSeats: 10 });
+      expect(unauthRes.status).toBe(401);
+
+      const userRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ additionalSeats: 10 });
+      expect(userRes.status).toBe(403);
+    });
+
+    it('rejects invalid additionalSeats, non-object bodies, invalid UUID, and nonexistent event', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ADD-VAL',
+          name: 'Validation Event',
+          venue: 'Hall',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 30,
+          totalSeats: 50,
+          availableSeats: 50,
+        },
+      });
+
+      const badIdRes = await request(app)
+        .post('/api/events/not-a-uuid/add-seats')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ additionalSeats: 5 });
+      expect(badIdRes.status).toBe(400);
+
+      const missingRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({});
+      expect(missingRes.status).toBe(400);
+
+      for (const badValue of [0, -5, 2.5, '10']) {
+        const res = await request(app)
+          .post(`/api/events/${event.id}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ additionalSeats: badValue });
+        expect(res.status).toBe(400);
+      }
+
+      const arrayBodyRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Content-Type', 'application/json')
+        .send('[]');
+      expect(arrayBodyRes.status).toBe(400);
+
+      const notFoundRes = await request(app)
+        .post('/api/events/00000000-0000-4000-8000-000000000000/add-seats')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ additionalSeats: 10 });
+      expect(notFoundRes.status).toBe(404);
+    });
+
+    it('serializes concurrent add-seats requests without losing updates', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ADD-RACE',
+          name: 'Concurrent Add Seats',
+          venue: 'Arena',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 40,
+          totalSeats: 50,
+          availableSeats: 20,
+        },
+      });
+
+      const responses = await Promise.all([
+        request(app)
+          .post(`/api/events/${event.id}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ additionalSeats: 10 }),
+        request(app)
+          .post(`/api/events/${event.id}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ additionalSeats: 15 }),
+        request(app)
+          .post(`/api/events/${event.id}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ additionalSeats: 5 }),
+      ]);
+
+      expect(responses.every((r) => r.status === 200)).toBe(true);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.totalSeats).toBe(80);
+      expect(dbEvent?.availableSeats).toBe(50);
+    });
+
+    it('serializes concurrent add-seats and booking while maintaining seat consistency', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'ADD-BOOK-RACE',
+          name: 'Add Seats + Book Race',
+          venue: 'Arena',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 40,
+          totalSeats: 50,
+          availableSeats: 10,
+        },
+      });
+
+      const [addRes, bookRes] = await Promise.all([
+        request(app)
+          .post(`/api/events/${event.id}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ additionalSeats: 20 }),
+        request(app)
+          .post(`/api/events/${event.id}/book`)
+          .set('Authorization', `Bearer ${userToken}`)
+          .send({ ticketCount: 5 }),
+      ]);
+
+      expect(addRes.status).toBe(200);
+      expect(bookRes.status).toBe(201);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.totalSeats).toBe(70);
+      expect(dbEvent?.availableSeats).toBe(25);
+    });
+  });
 });
