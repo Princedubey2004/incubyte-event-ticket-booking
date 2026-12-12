@@ -2,12 +2,11 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
+import { BookingsPage } from './pages/BookingsPage';
+import { EventDetailsPage } from './pages/EventDetailsPage';
+import { EventsPage } from './pages/EventsPage';
 import { LoginPage } from './pages/LoginPage';
-import {
-  AdminPlaceholderPage,
-  BookingsPlaceholderPage,
-  EventsPlaceholderPage,
-} from './pages/PlaceholderPages';
+import { AdminPlaceholderPage } from './pages/PlaceholderPages';
 import { RegisterPage } from './pages/RegisterPage';
 
 export function AppRoutes() {
@@ -23,7 +22,15 @@ export function AppRoutes() {
             path="/events"
             element={
               <ProtectedRoute>
-                <EventsPlaceholderPage />
+                <EventsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/events/:id"
+            element={
+              <ProtectedRoute>
+                <EventDetailsPage />
               </ProtectedRoute>
             }
           />
@@ -31,7 +38,7 @@ export function AppRoutes() {
             path="/bookings"
             element={
               <ProtectedRoute>
-                <BookingsPlaceholderPage />
+                <BookingsPage />
               </ProtectedRoute>
             }
           />
