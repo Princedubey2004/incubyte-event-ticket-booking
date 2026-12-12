@@ -36,5 +36,10 @@ export function errorHandler(
     return;
   }
 
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+    res.status(409).json({ error: 'Operation violates referential integrity' });
+    return;
+  }
+
   res.status(500).json({ error: 'Internal server error' });
 }
