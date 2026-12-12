@@ -159,7 +159,14 @@ describe('Phase 7A — Authentication UI', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email or password');
   });
 
-  it('prevents USER role from accessing /admin route', () => {
+  it('prevents USER role from accessing /admin route', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
     const token = createJwtWithExp(3600);
     localStorage.setItem('auth_token', token);
     localStorage.setItem(
@@ -176,6 +183,7 @@ describe('Phase 7A — Authentication UI', () => {
     renderWithRouter(['/admin']);
     expect(screen.getByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /admin dashboard/i })).not.toBeInTheDocument();
+    expect(await screen.findByText(/no events found/i)).toBeInTheDocument();
   });
 
   it('clears expired JWT from localStorage and redirects to /login', () => {

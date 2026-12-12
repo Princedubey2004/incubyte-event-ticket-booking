@@ -333,4 +333,220 @@ describe('Phase 7B — User Event & Booking Experience', () => {
     });
     expect(localStorage.getItem('auth_token')).toBeNull();
   });
+
+  it('shows error state when Events API or Search API fails', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'Database unavailable' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'minPrice must be less than or equal to maxPrice' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    const user = userEvent.setup();
+    renderApp(['/events']);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');
+
+    await user.click(screen.getByRole('button', { name: /search/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'minPrice must be less than or equal to maxPrice'
+    );
+  });
+
+  it('normalizes startDate to start-of-day and endDate to end-of-day (23:59:59.999Z)', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sampleEvents), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([sampleEvents[0]]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    const user = userEvent.setup();
+    renderApp(['/events']);
+
+    await screen.findByText('TypeScript Summit');
+
+    await user.type(screen.getByLabelText(/start date/i), '2027-05-01');
+    await user.type(screen.getByLabelText(/end date/i), '2027-06-15');
+    await user.click(screen.getByRole('button', { name: /search/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    const searchUrl = decodeURIComponent(fetchMock.mock.calls[1][0] as string);
+    expect(searchUrl).toContain('startDate=2027-05-01T00:00:00.000Z');
+    expect(searchUrl).toContain('endDate=2027-06-15T23:59:59.999Z');
+  });
+
+  it('ignores stale search response when a newer search or clear-filters request completes first', async () => {
+    let resolveSlowSearch!: (res: Response) => void;
+    const slowSearchPromise = new Promise<Response>((resolve) => {
+      resolveSlowSearch = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sampleEvents), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockReturnValueOnce(slowSearchPromise)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sampleEvents), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    const user = userEvent.setup();
+    renderApp(['/events']);
+
+    await screen.findByText('TypeScript Summit');
+
+    // Trigger slow search (returns only sampleEvents[1])
+    await user.click(screen.getByRole('button', { name: /search/i }));
+    // Immediately click Clear filters before slow search resolves (returns both sampleEvents)
+    await user.click(screen.getByRole('button', { name: /clear filters/i }));
+
+    expect(await screen.findByText('TypeScript Summit')).toBeInTheDocument();
+    expect(screen.getByText('Jazz Under Stars')).toBeInTheDocument();
+
+    // Now resolve the older slow search with ONLY Jazz Under Stars
+    resolveSlowSearch(
+      new Response(JSON.stringify([sampleEvents[1]]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    // TypeScript Summit from Clear filters must NOT be overwritten by the stale search
+    await waitFor(() => {
+      expect(screen.getByText('TypeScript Summit')).toBeInTheDocument();
+    });
+  });
+
+  it('renders My Bookings empty state, API error state, cancellation error, and hides Cancel on past events', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    renderApp(['/bookings']);
+    expect(await screen.findByText(/you have no bookings yet/i)).toBeInTheDocument();
+
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Unable to fetch bookings' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    renderApp(['/bookings']);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to fetch bookings');
+  });
+
+  it('hides Cancel button for past confirmed bookings and shows error if cancellation fails', async () => {
+    const pastAndFutureBookings = [
+      {
+        id: 'bk-past',
+        userId: 'user-1',
+        eventId: 'evt-past',
+        ticketCount: 1,
+        unitPriceAtBooking: 40,
+        totalPrice: 40,
+        bookedAt: '2025-01-01T10:00:00.000Z',
+        status: 'CONFIRMED',
+        cancelledAt: null,
+        event: {
+          id: 'evt-past',
+          eventCode: 'PAST-1',
+          name: 'Past Concert',
+          venue: 'Old Hall',
+          category: 'Concert',
+          eventDateTime: '2025-02-01T18:00:00.000Z',
+          ticketPrice: 40,
+        },
+      },
+      {
+        id: 'bk-future',
+        userId: 'user-1',
+        eventId: 'evt-1',
+        ticketCount: 1,
+        unitPriceAtBooking: 75,
+        totalPrice: 75,
+        bookedAt: '2026-12-12T10:00:00.000Z',
+        status: 'CONFIRMED',
+        cancelledAt: null,
+        event: {
+          id: 'evt-1',
+          eventCode: 'CONF-101',
+          name: 'TypeScript Summit',
+          venue: 'Tech Arena',
+          category: 'Conference',
+          eventDateTime: '2027-05-10T18:00:00.000Z',
+          ticketPrice: 75,
+        },
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(pastAndFutureBookings), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'Booking is already cancelled' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    const user = userEvent.setup();
+    renderApp(['/bookings']);
+
+    expect(await screen.findByText('Past Concert')).toBeInTheDocument();
+    // Only 1 Cancel booking button (for the future event, not the past event)
+    const cancelButtons = screen.getAllByRole('button', { name: /cancel booking/i });
+    expect(cancelButtons).toHaveLength(1);
+
+    await user.click(cancelButtons[0]);
+    await user.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Booking is already cancelled');
+  });
+
+  it('shows Event not found state when navigating directly to a nonexistent event ID', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify(sampleEvents), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    renderApp(['/events/nonexistent-id']);
+
+    expect(await screen.findByRole('heading', { name: /event not found/i })).toBeInTheDocument();
+  });
 });

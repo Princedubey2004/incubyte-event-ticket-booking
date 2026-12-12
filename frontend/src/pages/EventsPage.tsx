@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { fetchUpcomingEvents, searchEvents } from '../api/eventsApi';
@@ -21,17 +21,25 @@ export function EventsPage() {
   const [filters, setFilters] = useState<EventSearchFilters>(EMPTY_FILTERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const loadUpcoming = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await fetchUpcomingEvents(token, logout);
-      setEvents(data);
+      if (reqId === requestIdRef.current) {
+        setEvents(data);
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load upcoming events.');
+      if (reqId === requestIdRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load upcoming events.');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [token, logout]);
 
@@ -41,15 +49,22 @@ export function EventsPage() {
 
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await searchEvents(filters, token, logout);
-      setEvents(data);
+      if (reqId === requestIdRef.current) {
+        setEvents(data);
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to search events.');
+      if (reqId === requestIdRef.current) {
+        setError(err instanceof ApiError ? err.message : 'Failed to search events.');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 

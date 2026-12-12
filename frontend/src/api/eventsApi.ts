@@ -27,8 +27,8 @@ export function searchEvents(
   if (filters.name?.trim()) params.set('name', filters.name.trim());
   if (filters.venue?.trim()) params.set('venue', filters.venue.trim());
   if (filters.category?.trim()) params.set('category', filters.category.trim());
-  if (filters.startDate) params.set('startDate', new Date(filters.startDate).toISOString());
-  if (filters.endDate) params.set('endDate', new Date(filters.endDate).toISOString());
+  if (filters.startDate) params.set('startDate', `${filters.startDate}T00:00:00.000Z`);
+  if (filters.endDate) params.set('endDate', `${filters.endDate}T23:59:59.999Z`);
   if (filters.minPrice?.trim()) params.set('minPrice', filters.minPrice.trim());
   if (filters.maxPrice?.trim()) params.set('maxPrice', filters.maxPrice.trim());
 
