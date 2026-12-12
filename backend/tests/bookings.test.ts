@@ -174,6 +174,52 @@ describe('Bookings API (/api/events/:id/book, /api/bookings/*)', () => {
         .set('Authorization', `Bearer ${user1Token}`)
         .send({ ticketCount: 1.5 });
       expect(floatCount.status).toBe(400);
+
+      const arrayBody = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${user1Token}`)
+        .set('Content-Type', 'application/json')
+        .send('[]');
+      expect(arrayBody.status).toBe(400);
+
+      const primitiveBody = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${user1Token}`)
+        .set('Content-Type', 'application/json')
+        .send('"hello"');
+      expect(primitiveBody.status).toBe(400);
+    });
+
+    it('rolls back seat decrement if booking creation fails inside transaction', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'BK-ROLLBACK',
+          name: 'Rollback Event',
+          venue: 'Hall',
+          category: 'Concert',
+          eventDateTime: futureDate(10),
+          ticketPrice: 30,
+          totalSeats: 10,
+          availableSeats: 10,
+        },
+      });
+
+      // Token for a deleted/nonexistent user triggers FK failure on booking.create after event.update
+      const ghostToken = signAccessToken({
+        userId: '00000000-0000-4000-8000-000000000999',
+        email: 'ghost@example.com',
+        role: 'USER',
+      });
+
+      const res = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${ghostToken}`)
+        .send({ ticketCount: 3 });
+
+      expect(res.status).toBe(409);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.availableSeats).toBe(10);
     });
 
     it('rejects nonexistent event with 404 and past event with 400', async () => {
@@ -487,6 +533,157 @@ describe('Bookings API (/api/events/:id/book, /api/bookings/*)', () => {
         .post('/api/bookings/00000000-0000-4000-8000-000000000000/cancel')
         .set('Authorization', `Bearer ${user1Token}`);
       expect(missingRes.status).toBe(404);
+    });
+
+    it('rejects unauthenticated cancellation with 401', async () => {
+      const res = await request(app).post(
+        '/api/bookings/00000000-0000-4000-8000-000000000000/cancel'
+      );
+      expect(res.status).toBe(401);
+    });
+
+    it('rejects sequential duplicate cancellation with 200 then 409', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'BK-SEQ-CAN',
+          name: 'Sequential Cancel',
+          venue: 'Hall',
+          category: 'Concert',
+          eventDateTime: futureDate(5),
+          ticketPrice: 25,
+          totalSeats: 10,
+          availableSeats: 10,
+        },
+      });
+
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ ticketCount: 2 });
+
+      const first = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${user1Token}`);
+      expect(first.status).toBe(200);
+
+      const second = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${user1Token}`);
+      expect(second.status).toBe(409);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.availableSeats).toBe(10);
+    });
+  });
+
+  describe('Cross-operation concurrency safety', () => {
+    it('maintains exact seat count under concurrent booking and cancellation on the same event', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'RACE-BK-CAN',
+          name: 'Book + Cancel Race',
+          venue: 'Arena',
+          category: 'Concert',
+          eventDateTime: futureDate(10),
+          ticketPrice: 40,
+          totalSeats: 10,
+          availableSeats: 10,
+        },
+      });
+
+      const initialBook = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${user1Token}`)
+        .send({ ticketCount: 3 });
+      expect(initialBook.status).toBe(201);
+
+      const [cancelRes, bookRes] = await Promise.all([
+        request(app)
+          .post(`/api/bookings/${initialBook.body.id}/cancel`)
+          .set('Authorization', `Bearer ${user1Token}`),
+        request(app)
+          .post(`/api/events/${event.id}/book`)
+          .set('Authorization', `Bearer ${user2Token}`)
+          .send({ ticketCount: 4 }),
+      ]);
+
+      expect(cancelRes.status).toBe(200);
+      expect(bookRes.status).toBe(201);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.availableSeats).toBe(6);
+    });
+
+    it('serializes concurrent booking vs event deletion without inconsistent state', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'RACE-BK-DEL',
+          name: 'Book + Delete Race',
+          venue: 'Arena',
+          category: 'Concert',
+          eventDateTime: futureDate(10),
+          ticketPrice: 40,
+          totalSeats: 10,
+          availableSeats: 10,
+        },
+      });
+
+      const [bookRes, deleteRes] = await Promise.all([
+        request(app)
+          .post(`/api/events/${event.id}/book`)
+          .set('Authorization', `Bearer ${user1Token}`)
+          .send({ ticketCount: 2 }),
+        request(app)
+          .delete(`/api/events/${event.id}`)
+          .set('Authorization', `Bearer ${adminToken}`),
+      ]);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      const bookingCount = await prisma.booking.count({ where: { eventId: event.id } });
+
+      if (deleteRes.status === 200) {
+        expect(bookRes.status).toBe(404);
+        expect(dbEvent).toBeNull();
+        expect(bookingCount).toBe(0);
+      } else {
+        expect(deleteRes.status).toBe(409);
+        expect(bookRes.status).toBe(201);
+        expect(dbEvent?.availableSeats).toBe(8);
+        expect(bookingCount).toBe(1);
+      }
+    });
+
+    it('serializes concurrent booking vs event update while preserving seat integrity', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'RACE-BK-UPD',
+          name: 'Book + Update Race',
+          venue: 'Arena',
+          category: 'Concert',
+          eventDateTime: futureDate(10),
+          ticketPrice: 40,
+          totalSeats: 100,
+          availableSeats: 100,
+        },
+      });
+
+      const [bookRes, updateRes] = await Promise.all([
+        request(app)
+          .post(`/api/events/${event.id}/book`)
+          .set('Authorization', `Bearer ${user1Token}`)
+          .send({ ticketCount: 5 }),
+        request(app)
+          .put(`/api/events/${event.id}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ totalSeats: 120 }),
+      ]);
+
+      expect(bookRes.status).toBe(201);
+      expect(updateRes.status).toBe(200);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent?.totalSeats).toBe(120);
+      expect(dbEvent?.availableSeats).toBe(115);
     });
   });
 });

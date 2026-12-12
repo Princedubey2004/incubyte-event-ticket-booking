@@ -1,4 +1,5 @@
 import { AppError } from '../../errors/AppError';
+import { assertPlainObject, validateUuid } from '../../utils/validation';
 
 export interface CreateEventInput {
   eventCode: string;
@@ -31,13 +32,8 @@ export interface SearchEventsFilters {
   maxPrice?: number;
 }
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function assertPlainObject(body: unknown): Record<string, unknown> {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new AppError(400, 'Request body must be a JSON object');
-  }
-  return body as Record<string, unknown>;
+export function validateEventId(id: unknown): string {
+  return validateUuid(id, 'event');
 }
 
 function asNonEmptyString(value: unknown, fieldName: string, maxLength: number): string {
@@ -78,13 +74,6 @@ function asValidDate(value: unknown, fieldName: string): Date {
     throw new AppError(400, `${fieldName} must be a valid ISO date-time string`);
   }
   return date;
-}
-
-export function validateEventId(id: unknown): string {
-  if (typeof id !== 'string' || !UUID_REGEX.test(id)) {
-    throw new AppError(400, 'Invalid event ID format');
-  }
-  return id;
 }
 
 export function validateCreateEventInput(body: unknown): CreateEventInput {

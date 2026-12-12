@@ -41,5 +41,10 @@ export function errorHandler(
     return;
   }
 
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2028') {
+    res.status(503).json({ error: 'Transaction timed out, please retry' });
+    return;
+  }
+
   res.status(500).json({ error: 'Internal server error' });
 }

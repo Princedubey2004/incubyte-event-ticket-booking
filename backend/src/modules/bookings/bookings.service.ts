@@ -60,6 +60,22 @@ function toBookingResponse(booking: Booking): BookingResponse {
   };
 }
 
+const TRANSACTION_OPTIONS = {
+  maxWait: 5000,
+  timeout: 10000,
+} as const;
+
+/**
+ * Lock ordering invariant across event & booking transactions:
+ * - bookEvent:   locks `events` (FOR UPDATE) -> inserts into `bookings`
+ * - updateEvent: locks `events` (FOR UPDATE)
+ * - deleteEvent: locks `events` (FOR UPDATE) -> reads `bookings` count -> deletes `events`
+ * - cancelBooking: locks `bookings` (FOR UPDATE) -> locks `events` (FOR UPDATE)
+ *
+ * Deadlock safety: `bookEvent`, `updateEvent`, and `deleteEvent` never acquire
+ * FOR UPDATE locks on existing `bookings` rows, so no AB-BA lock cycle can occur
+ * with `cancelBooking`. Future operations must preserve this invariant.
+ */
 export async function bookEvent(
   userId: string,
   eventId: string,
@@ -108,7 +124,7 @@ export async function bookEvent(
         status: BookingStatus.CONFIRMED,
       },
     });
-  });
+  }, TRANSACTION_OPTIONS);
 
   return toBookingResponse(created);
 }
@@ -195,7 +211,7 @@ export async function cancelBooking(userId: string, bookingId: string): Promise<
         cancelledAt: new Date(),
       },
     });
-  });
+  }, TRANSACTION_OPTIONS);
 
   return toBookingResponse(cancelled);
 }
