@@ -52,10 +52,14 @@ function asNonEmptyString(value: unknown, fieldName: string, maxLength: number):
 }
 
 function asPositivePrice(value: unknown, fieldName: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new AppError(400, `${fieldName} must be a positive number`);
   }
-  return Math.round(value * 100) / 100;
+  const rounded = Math.round(value * 100) / 100;
+  if (rounded <= 0) {
+    throw new AppError(400, `${fieldName} must be greater than zero`);
+  }
+  return rounded;
 }
 
 function asPositiveInt(value: unknown, fieldName: string): number {

@@ -72,9 +72,7 @@ export async function listUpcomingEvents(): Promise<EventResponse[]> {
         gt: new Date(),
       },
     },
-    orderBy: {
-      eventDateTime: 'asc',
-    },
+    orderBy: [{ eventDateTime: 'asc' }, { id: 'asc' }],
   });
 
   return events.map(toEventResponse);
@@ -109,9 +107,7 @@ export async function searchEvents(filters: SearchEventsFilters): Promise<EventR
 
   const events = await prisma.event.findMany({
     where,
-    orderBy: {
-      eventDateTime: 'asc',
-    },
+    orderBy: [{ eventDateTime: 'asc' }, { id: 'asc' }],
   });
 
   return events.map(toEventResponse);
@@ -166,12 +162,14 @@ export async function updateEvent(id: string, input: UpdateEventInput): Promise<
 
 export async function deleteEvent(id: string): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const event = await tx.event.findUnique({
-      where: { id },
-      select: { id: true },
-    });
+    const lockedRows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id
+      FROM events
+      WHERE id = ${id}::uuid
+      FOR UPDATE
+    `;
 
-    if (!event) {
+    if (lockedRows.length === 0) {
       throw new AppError(404, 'Event not found');
     }
 

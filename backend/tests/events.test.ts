@@ -195,6 +195,32 @@ describe('Events API (/api/events)', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ ...base, category: '   ' });
       expect(missingCategory.status).toBe(400);
+
+      const subCentPrice = await request(app)
+        .post('/api/events')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ ...base, eventCode: 'SUB-CENT', ticketPrice: 0.004 });
+      expect(subCentPrice.status).toBe(400);
+    });
+
+    it('handles concurrent duplicate eventCode creation safely with 201 and 409', async () => {
+      const payload = {
+        eventCode: 'RACE-EVT-1',
+        name: 'Race Event',
+        venue: 'Arena',
+        category: 'Concert',
+        eventDateTime: futureDate(10),
+        ticketPrice: 50,
+        totalSeats: 100,
+      };
+
+      const [res1, res2] = await Promise.all([
+        request(app).post('/api/events').set('Authorization', `Bearer ${adminToken}`).send(payload),
+        request(app).post('/api/events').set('Authorization', `Bearer ${adminToken}`).send(payload),
+      ]);
+
+      const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
     });
   });
 
@@ -236,6 +262,43 @@ describe('Events API (/api/events)', () => {
       expect(res.status).toBe(200);
       expect(res.body).toHaveLength(1);
       expect(res.body[0].eventCode).toBe('UP-1');
+    });
+
+    it('returns upcoming events sorted ascending by eventDateTime', async () => {
+      await prisma.event.createMany({
+        data: [
+          {
+            eventCode: 'UP-LATER',
+            name: 'Later Event',
+            venue: 'Hall',
+            category: 'Concert',
+            eventDateTime: new Date(futureDate(20)),
+            ticketPrice: 40,
+            totalSeats: 50,
+            availableSeats: 50,
+          },
+          {
+            eventCode: 'UP-SOONER',
+            name: 'Sooner Event',
+            venue: 'Hall',
+            category: 'Concert',
+            eventDateTime: new Date(futureDate(2)),
+            ticketPrice: 40,
+            totalSeats: 50,
+            availableSeats: 50,
+          },
+        ],
+      });
+
+      const res = await request(app)
+        .get('/api/events')
+        .set('Authorization', `Bearer ${userToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.map((e: { eventCode: string }) => e.eventCode)).toEqual([
+        'UP-SOONER',
+        'UP-LATER',
+      ]);
     });
   });
 
@@ -335,6 +398,30 @@ describe('Events API (/api/events)', () => {
         .get('/api/events/search?minPrice=abc')
         .set('Authorization', `Bearer ${userToken}`);
       expect(invalidNumber.status).toBe(400);
+
+      const negativePrice = await request(app)
+        .get('/api/events/search?minPrice=-1')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(negativePrice.status).toBe(400);
+
+      const invalidStartDate = await request(app)
+        .get('/api/events/search?startDate=not-a-date')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(invalidStartDate.status).toBe(400);
+
+      const repeatedQueryParam = await request(app)
+        .get('/api/events/search?name=rock&name=jazz')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(repeatedQueryParam.status).toBe(400);
+    });
+
+    it('returns empty array when no events match search filters', async () => {
+      const res = await request(app)
+        .get('/api/events/search?name=nonexistent-event-xyz')
+        .set('Authorization', `Bearer ${userToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([]);
     });
   });
 
@@ -399,6 +486,75 @@ describe('Events API (/api/events)', () => {
         .send({ name: 'New Name' });
       expect(notFoundRes.status).toBe(404);
     });
+
+    it('rejects unauthenticated PUT, empty update body, and invalid price/seats on update', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'UPD-VAL',
+          name: 'Update Validation',
+          venue: 'Hall',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 50,
+          totalSeats: 100,
+          availableSeats: 100,
+        },
+      });
+
+      const unauthRes = await request(app).put(`/api/events/${event.id}`).send({ name: 'X' });
+      expect(unauthRes.status).toBe(401);
+
+      const emptyRes = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({});
+      expect(emptyRes.status).toBe(400);
+
+      const badPriceRes = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ ticketPrice: 0.004 });
+      expect(badPriceRes.status).toBe(400);
+
+      const badSeatsRes = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ totalSeats: -5 });
+      expect(badSeatsRes.status).toBe(400);
+    });
+
+    it('preserves seat integrity under concurrent PUT updates', async () => {
+      const event = await prisma.event.create({
+        data: {
+          eventCode: 'UPD-RACE',
+          name: 'Concurrent Update',
+          venue: 'Arena',
+          category: 'Concert',
+          eventDateTime: new Date(futureDate(10)),
+          ticketPrice: 50,
+          totalSeats: 100,
+          availableSeats: 60, // 40 booked
+        },
+      });
+
+      const [res1, res2] = await Promise.all([
+        request(app)
+          .put(`/api/events/${event.id}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ totalSeats: 110 }),
+        request(app)
+          .put(`/api/events/${event.id}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ totalSeats: 120 }),
+      ]);
+
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(200);
+
+      const dbEvent = await prisma.event.findUnique({ where: { id: event.id } });
+      expect(dbEvent).not.toBeNull();
+      expect(dbEvent!.availableSeats).toBe(dbEvent!.totalSeats - 40);
+    });
   });
 
   describe('DELETE /api/events/:id', () => {
@@ -420,6 +576,9 @@ describe('Events API (/api/events)', () => {
         .delete(`/api/events/${event.id}`)
         .set('Authorization', `Bearer ${userToken}`);
       expect(userRes.status).toBe(403);
+
+      const unauthRes = await request(app).delete(`/api/events/${event.id}`);
+      expect(unauthRes.status).toBe(401);
 
       const adminRes = await request(app)
         .delete(`/api/events/${event.id}`)
