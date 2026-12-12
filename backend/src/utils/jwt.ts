@@ -11,6 +11,7 @@ export interface TokenPayload {
 
 export function signAccessToken(payload: TokenPayload): string {
   const options: SignOptions = {
+    algorithm: 'HS256',
     expiresIn: getJwtExpiresIn() as SignOptions['expiresIn'],
   };
   return jwt.sign(payload, getJwtSecret(), options);
@@ -18,7 +19,9 @@ export function signAccessToken(payload: TokenPayload): string {
 
 export function verifyAccessToken(token: string): TokenPayload {
   try {
-    const decoded = jwt.verify(token, getJwtSecret()) as Partial<TokenPayload>;
+    const decoded = jwt.verify(token, getJwtSecret(), {
+      algorithms: ['HS256'],
+    }) as Partial<TokenPayload>;
     if (!decoded.userId || !decoded.email || !decoded.role) {
       throw new AppError(401, 'Invalid authentication token');
     }

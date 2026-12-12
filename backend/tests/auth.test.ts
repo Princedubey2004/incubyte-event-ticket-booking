@@ -121,6 +121,73 @@ describe('Authentication API (/api/auth)', () => {
       expect(response.status).toBe(400);
       expect(response.body.error).toEqual(expect.any(String));
     });
+
+    it('rejects malformed JSON body with 400 Bad Request without parser details', async () => {
+      const response = await request(app)
+        .post('/api/auth/register')
+        .set('Content-Type', 'application/json')
+        .send('{bad json');
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: 'Invalid JSON payload' });
+    });
+
+    it('rejects array and primitive request bodies with 400 Bad Request', async () => {
+      const arrayRes = await request(app)
+        .post('/api/auth/register')
+        .set('Content-Type', 'application/json')
+        .send('[]');
+      expect(arrayRes.status).toBe(400);
+
+      const stringRes = await request(app)
+        .post('/api/auth/register')
+        .set('Content-Type', 'application/json')
+        .send('"hello"');
+      expect(stringRes.status).toBe(400);
+    });
+
+    it('rejects oversized name, email, and password (> 72 UTF-8 bytes) with 400', async () => {
+      const longNameRes = await request(app).post('/api/auth/register').send({
+        name: 'A'.repeat(256),
+        email: 'longname@example.com',
+        password: 'Password123',
+      });
+      expect(longNameRes.status).toBe(400);
+
+      const longEmailRes = await request(app).post('/api/auth/register').send({
+        name: 'Long Email',
+        email: `${'a'.repeat(250)}@example.com`,
+        password: 'Password123',
+      });
+      expect(longEmailRes.status).toBe(400);
+
+      // 70 ASCII chars + 4-byte emoji = 71 JS chars, 74 UTF-8 bytes (> 72 bytes)
+      const longPasswordRes = await request(app).post('/api/auth/register').send({
+        name: 'Long Pass',
+        email: 'longpass@example.com',
+        password: `${'a'.repeat(69)}1🚀`,
+      });
+      expect(longPasswordRes.status).toBe(400);
+    });
+
+    it('handles concurrent duplicate email registration safely with 201 and 409', async () => {
+      const payload = {
+        name: 'Concurrent User',
+        email: 'race@example.com',
+        password: 'Password123',
+      };
+
+      const [res1, res2] = await Promise.all([
+        request(app).post('/api/auth/register').send(payload),
+        request(app).post('/api/auth/register').send(payload),
+      ]);
+
+      const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+
+      const conflictRes = res1.status === 409 ? res1 : res2;
+      expect(conflictRes.body.error).toBe('Resource already exists');
+    });
   });
 
   describe('POST /api/auth/login', () => {
@@ -166,12 +233,22 @@ describe('Authentication API (/api/auth)', () => {
       expect(wrongPasswordRes.body.error).toBe(unknownEmailRes.body.error);
     });
 
-    it('rejects missing login fields with 400 Bad Request', async () => {
-      const response = await request(app).post('/api/auth/login').send({
+    it('rejects missing login fields and invalid email with 400 Bad Request', async () => {
+      const missingPassword = await request(app).post('/api/auth/login').send({
         email: 'bob@example.com',
       });
+      expect(missingPassword.status).toBe(400);
 
-      expect(response.status).toBe(400);
+      const missingEmail = await request(app).post('/api/auth/login').send({
+        password: 'Password123',
+      });
+      expect(missingEmail.status).toBe(400);
+
+      const invalidEmail = await request(app).post('/api/auth/login').send({
+        email: 'not-an-email',
+        password: 'Password123',
+      });
+      expect(invalidEmail.status).toBe(400);
     });
   });
 });

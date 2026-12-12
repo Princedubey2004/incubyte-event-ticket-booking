@@ -17,6 +17,14 @@ function buildProtectedTestApp() {
     res.status(200).json({ ok: true, user: req.user });
   });
 
+  app.get('/unauthenticated-authorize', authorize('ADMIN'), (_req: Request, res: Response) => {
+    res.status(200).json({ ok: true });
+  });
+
+  app.get('/boom', () => {
+    throw new Error('Sensitive database connection string leaked');
+  });
+
   app.use(errorHandler);
   return app;
 }
@@ -92,5 +100,47 @@ describe('Authentication & Authorization Middleware', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(adminRes.status).toBe(200);
     expect(adminRes.body.ok).toBe(true);
+  });
+
+  it('rejects non-Bearer authorization header with 401 Unauthorized', async () => {
+    const response = await request(app)
+      .get('/protected')
+      .set('Authorization', 'Basic dXNlcjpwYXNz');
+
+    expect(response.status).toBe(401);
+  });
+
+  it('rejects empty Bearer token with 401 Unauthorized', async () => {
+    const response = await request(app)
+      .get('/protected')
+      .set('Authorization', 'Bearer    ');
+
+    expect(response.status).toBe(401);
+  });
+
+  it('rejects validly signed JWT missing required claims with 401 Unauthorized', async () => {
+    const incompleteToken = jwt.sign({ userId: 'user-123' }, process.env.JWT_SECRET!, {
+      algorithm: 'HS256',
+      expiresIn: '1h',
+    });
+
+    const response = await request(app)
+      .get('/protected')
+      .set('Authorization', `Bearer ${incompleteToken}`);
+
+    expect(response.status).toBe(401);
+  });
+
+  it('rejects authorize middleware called without authenticated user with 401', async () => {
+    const response = await request(app).get('/unauthenticated-authorize');
+    expect(response.status).toBe(401);
+  });
+
+  it('returns generic 500 for unhandled errors without leaking internal details or stack traces', async () => {
+    const response = await request(app).get('/boom');
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: 'Internal server error' });
+    expect(JSON.stringify(response.body)).not.toContain('Sensitive');
   });
 });
