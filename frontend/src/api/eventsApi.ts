@@ -67,6 +67,80 @@ export function fetchMyBookings(
   });
 }
 
+export interface CreateEventPayload {
+  eventCode: string;
+  name: string;
+  venue: string;
+  category: string;
+  eventDateTime: string;
+  ticketPrice: number;
+  totalSeats: number;
+  description?: string;
+}
+
+export interface UpdateEventPayload {
+  name?: string;
+  venue?: string;
+  category?: string;
+  eventDateTime?: string;
+  ticketPrice?: number;
+  totalSeats?: number;
+  description?: string | null;
+}
+
+export function createEvent(
+  payload: CreateEventPayload,
+  token: string | null,
+  onUnauthorized?: () => void
+): Promise<EventItem> {
+  return apiRequest<EventItem>('/api/events', {
+    method: 'POST',
+    token,
+    onUnauthorized,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateEvent(
+  eventId: string,
+  payload: UpdateEventPayload,
+  token: string | null,
+  onUnauthorized?: () => void
+): Promise<EventItem> {
+  return apiRequest<EventItem>(`/api/events/${eventId}`, {
+    method: 'PUT',
+    token,
+    onUnauthorized,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteEvent(
+  eventId: string,
+  token: string | null,
+  onUnauthorized?: () => void
+): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>(`/api/events/${eventId}`, {
+    method: 'DELETE',
+    token,
+    onUnauthorized,
+  });
+}
+
+export function addEventSeats(
+  eventId: string,
+  additionalSeats: number,
+  token: string | null,
+  onUnauthorized?: () => void
+): Promise<EventItem> {
+  return apiRequest<EventItem>(`/api/events/${eventId}/add-seats`, {
+    method: 'POST',
+    token,
+    onUnauthorized,
+    body: JSON.stringify({ additionalSeats }),
+  });
+}
+
 export function cancelBooking(
   bookingId: string,
   token: string | null,
