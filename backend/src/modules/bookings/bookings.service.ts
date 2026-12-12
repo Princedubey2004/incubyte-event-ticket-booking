@@ -31,6 +31,7 @@ interface LockedEventForBooking {
   event_date_time: Date;
   ticket_price: unknown;
   available_seats: number;
+  is_deleted: boolean;
 }
 
 interface LockedBooking {
@@ -67,14 +68,13 @@ const TRANSACTION_OPTIONS = {
 
 /**
  * Lock ordering invariant across event & booking transactions:
- * - bookEvent:   locks `events` (FOR UPDATE) -> inserts into `bookings`
- * - updateEvent: locks `events` (FOR UPDATE)
- * - deleteEvent: locks `events` (FOR UPDATE) -> reads `bookings` count -> deletes `events`
- * - cancelBooking: locks `bookings` (FOR UPDATE) -> locks `events` (FOR UPDATE)
+ * - bookEvent: locks events (FOR UPDATE) -> inserts into bookings
+ * - updateEvent: locks events (FOR UPDATE)
+ * - deleteEvent: locks events (FOR UPDATE)
+ * - cancelBooking: locks bookings (FOR UPDATE) -> locks events (FOR UPDATE)
  *
- * Deadlock safety: `bookEvent`, `updateEvent`, and `deleteEvent` never acquire
- * FOR UPDATE locks on existing `bookings` rows, so no AB-BA lock cycle can occur
- * with `cancelBooking`. Future operations must preserve this invariant.
+ * Deadlock safety: bookEvent, updateEvent, and deleteEvent do not acquire
+ * FOR UPDATE locks on existing bookings rows.
  */
 export async function bookEvent(
   userId: string,
@@ -83,7 +83,7 @@ export async function bookEvent(
 ): Promise<BookingResponse> {
   const created = await prisma.$transaction(async (tx) => {
     const lockedEvents = await tx.$queryRaw<LockedEventForBooking[]>`
-      SELECT id, event_date_time, ticket_price, available_seats
+      SELECT id, event_date_time, ticket_price, available_seats, is_deleted
       FROM events
       WHERE id = ${eventId}::uuid
       FOR UPDATE
@@ -94,6 +94,12 @@ export async function bookEvent(
     }
 
     const event = lockedEvents[0];
+
+    // Prevent booking archived/deleted events.
+    if (event.is_deleted) {
+      throw new AppError(404, 'Event not found');
+    }
+
     if (new Date(event.event_date_time) <= new Date()) {
       throw new AppError(400, 'Cannot book a past event');
     }
@@ -129,7 +135,9 @@ export async function bookEvent(
   return toBookingResponse(created);
 }
 
-export async function getMyBookings(userId: string): Promise<BookingWithEventResponse[]> {
+export async function getMyBookings(
+  userId: string
+): Promise<BookingWithEventResponse[]> {
   const bookings = await prisma.booking.findMany({
     where: { userId },
     include: {
@@ -157,7 +165,10 @@ export async function getMyBookings(userId: string): Promise<BookingWithEventRes
   }));
 }
 
-export async function cancelBooking(userId: string, bookingId: string): Promise<BookingResponse> {
+export async function cancelBooking(
+  userId: string,
+  bookingId: string
+): Promise<BookingResponse> {
   const cancelled = await prisma.$transaction(async (tx) => {
     const lockedBookings = await tx.$queryRaw<LockedBooking[]>`
       SELECT id, user_id, event_id, ticket_count, status

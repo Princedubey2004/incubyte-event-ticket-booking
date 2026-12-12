@@ -586,7 +586,8 @@ describe('Events API (/api/events)', () => {
       expect(adminRes.status).toBe(200);
 
       const found = await prisma.event.findUnique({ where: { id: event.id } });
-      expect(found).toBeNull();
+      expect(found).not.toBeNull();
+      expect(found?.isDeleted).toBe(true);
     });
 
     it('blocks deletion with 409 Conflict when event has CONFIRMED bookings', async () => {
@@ -667,7 +668,9 @@ describe('Events API (/api/events)', () => {
         .set('Authorization', `Bearer ${adminToken}`);
 
       expect(res.status).toBe(409);
-      expect(res.body).toEqual({ error: 'Operation violates referential integrity' });
+      expect(res.body).toEqual({
+        error: 'Cannot delete event because booking history exists',
+      });
     });
   });
 

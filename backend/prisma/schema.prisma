@@ -41,6 +41,7 @@ model Event {
   totalSeats     Int       @map("total_seats")
   availableSeats Int       @map("available_seats")
   description    String?   @db.Text
+  isDeleted      Boolean   @default(false) @map("is_deleted")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings       Booking[]

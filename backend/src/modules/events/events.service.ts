@@ -68,6 +68,7 @@ export async function createEvent(input: CreateEventInput): Promise<EventRespons
 export async function listUpcomingEvents(): Promise<EventResponse[]> {
   const events = await prisma.event.findMany({
     where: {
+      isDeleted: false,
       eventDateTime: {
         gt: new Date(),
       },
@@ -79,7 +80,9 @@ export async function listUpcomingEvents(): Promise<EventResponse[]> {
 }
 
 export async function searchEvents(filters: SearchEventsFilters): Promise<EventResponse[]> {
-  const where: Prisma.EventWhereInput = {};
+  const where: Prisma.EventWhereInput = {
+    isDeleted: false,
+  };
 
   if (filters.name) {
     where.name = { contains: filters.name, mode: 'insensitive' };
@@ -173,19 +176,28 @@ export async function deleteEvent(id: string): Promise<void> {
       throw new AppError(404, 'Event not found');
     }
 
-    const confirmedBookings = await tx.booking.count({
-      where: {
-        eventId: id,
-        status: BookingStatus.CONFIRMED,
-      },
+    const event = await tx.event.findUnique({
+      where: { id },
     });
 
-    if (confirmedBookings > 0) {
-      throw new AppError(409, 'Cannot delete event with confirmed bookings');
+    if (!event || event.isDeleted) {
+      throw new AppError(404, 'Event not found');
     }
 
-    await tx.event.delete({
+    const bookingCount = await tx.booking.count({
+      where: { eventId: id },
+    });
+
+    if (bookingCount > 0) {
+      throw new AppError(
+        409,
+        'Cannot delete event because booking history exists'
+      );
+    }
+
+    await tx.event.update({
       where: { id },
+      data: { isDeleted: true },
     });
   });
 }

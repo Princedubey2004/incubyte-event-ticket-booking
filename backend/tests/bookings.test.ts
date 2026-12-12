@@ -643,12 +643,14 @@ describe('Bookings API (/api/events/:id/book, /api/bookings/*)', () => {
 
       if (deleteRes.status === 200) {
         expect(bookRes.status).toBe(404);
-        expect(dbEvent).toBeNull();
+        expect(dbEvent).not.toBeNull();
+        expect(dbEvent?.isDeleted).toBe(true);
         expect(bookingCount).toBe(0);
       } else {
         expect(deleteRes.status).toBe(409);
         expect(bookRes.status).toBe(201);
         expect(dbEvent?.availableSeats).toBe(8);
+        expect(dbEvent?.isDeleted).toBe(false);
         expect(bookingCount).toBe(1);
       }
     });
