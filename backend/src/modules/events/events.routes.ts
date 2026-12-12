@@ -1,6 +1,8 @@
 import { Role } from '@prisma/client';
 import { NextFunction, Request, Response, Router } from 'express';
 import { authenticate, authorize } from '../../middleware/authMiddleware';
+import { bookEvent } from '../bookings/bookings.service';
+import { validateBookEventInput, validateUuid } from '../bookings/bookings.validation';
 import {
   createEvent,
   deleteEvent,
@@ -84,6 +86,21 @@ eventsRouter.delete(
       const id = validateEventId(req.params.id);
       await deleteEvent(id);
       res.status(200).json({ message: 'Event deleted successfully' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+eventsRouter.post(
+  '/:id/book',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const eventId = validateUuid(req.params.id, 'event');
+      const { ticketCount } = validateBookEventInput(req.body);
+      const booking = await bookEvent(req.user!.userId, eventId, ticketCount);
+      res.status(201).json(booking);
     } catch (err) {
       next(err);
     }
